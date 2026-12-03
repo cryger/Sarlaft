@@ -6,6 +6,16 @@ import { RecursoApi } from '../../core/recurso-api';
 
 export type EstadoFormulario = 'Pendiente' | 'Aprobado' | 'Rechazado';
 
+/** Firma electrónica del Oficial de Cumplimiento (solo en formatos aprobados). */
+export interface FirmaAprobacion {
+  nombre: string;
+  cargo: string;
+  fecha: string;
+  huella: string;
+  integra: boolean;
+  imagen: string | null; // data:image/png;base64,...
+}
+
 /** Campos que comparten transacciones, ausencias y reportes ROS. */
 export interface FormularioBase {
   consecutivo: string;
@@ -26,6 +36,7 @@ export interface FormularioBase {
   declarante_cargo?: string | null;
   declarante_dependencia?: string | null;
   revisor_nombre?: string | null;
+  firma?: FirmaAprobacion | null;
 }
 
 export abstract class FormularioApi<T, TEntrada> extends RecursoApi<T, TEntrada> {

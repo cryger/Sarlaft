@@ -141,8 +141,26 @@
                         <p class="text-[8px] font-bold uppercase text-gray-600">Observación</p>
                         <p class="whitespace-pre-line text-[11px]">{{ config().observacionRevision(fr) || 'Sin observación' }}</p>
                       </div>
-                      <div class="col-span-2 border-b border-r border-gray-500 px-2 pb-2 pt-8">
-                        <p class="w-72 border-t border-gray-700 pt-1 text-[9px]">Firma y sello del Oficial de Cumplimiento</p>
+                      <div class="col-span-2 border-b border-r border-gray-500 px-2 pb-2 pt-2" id="bloque-firma">
+                        @if (fr.firma; as fi) {
+                          @if (fi.integra && fi.imagen) {
+                            <img [src]="fi.imagen" alt="Firma del Oficial de Cumplimiento" class="h-16 w-auto object-contain" />
+                            <div class="w-72 border-t border-gray-700 pt-1 text-[9px] leading-tight">
+                              <p class="font-bold">{{ fi.nombre }}</p>
+                              <p>{{ fi.cargo }}</p>
+                              <p>Firmado electrónicamente el {{ fechaHora(fi.fecha) }}</p>
+                              <p class="text-[8px] text-gray-500">Huella de verificación: {{ fi.huella.slice(0, 16) }}</p>
+                            </div>
+                          } @else {
+                            <p class="pt-6 text-[9px] font-bold text-red-700" id="firma-invalida">
+                              La firma no es válida: el formato cambió después de ser aprobado. Debe aprobarse de nuevo.
+                            </p>
+                          }
+                        } @else {
+                          <div class="pt-8">
+                            <p class="w-72 border-t border-gray-700 pt-1 text-[9px]">Firma y sello del Oficial de Cumplimiento</p>
+                          </div>
+                        }
                       </div>
                     </div>
                     <p class="mt-1 text-[8px] text-gray-500">
@@ -369,6 +387,14 @@
                 <dt class="text-xs font-semibold text-blue-gray-500">Fecha de revisión</dt>
                 <dd class="mt-1 text-sm font-medium text-blue-gray-900">{{ fechaHora(fr.fecha_revision) }}</dd>
               </div>
+              @if (fr.firma; as fi) {
+                <div class="sm:col-span-2">
+                  <dt class="text-xs font-semibold text-blue-gray-500">Firma electrónica</dt>
+                  <dd class="mt-1 text-sm font-medium" [class]="fi.integra ? 'text-green-700' : 'text-red-700'">
+                    {{ fi.integra ? 'Firmado por ' + fi.nombre + ' (' + fi.cargo + ') el ' + fechaHora(fi.fecha) : 'Firma no válida: el formato cambió después de ser aprobado.' }}
+                  </dd>
+                </div>
+              }
               @if (fr.fecha_aprobacion) {
                 <div>
                   <dt class="text-xs font-semibold text-blue-gray-500">Fecha de aprobación</dt>
@@ -421,7 +447,9 @@
       </h2>
       <p class="mt-1 text-sm text-blue-gray-600">
         @if (modo() === 'Pendiente') {
-          {{ articulo() }} {{ config().sustantivo }} quedará de nuevo pendiente y se borrará el registro de quién {{ config().femenino ? 'la' : 'lo' }} revisó.
+          {{ articulo() }} {{ config().sustantivo }} quedará de nuevo pendiente, se borrará el registro de quién {{ config().femenino ? 'la' : 'lo' }} revisó y se anulará su firma.
+        } @else if (modo() === 'Aprobado') {
+          {{ f()?.consecutivo }}. Al aprobar, {{ config().femenino ? 'la' : 'el' }} {{ config().sustantivo }} queda firmad{{ config().femenino ? 'a' : 'o' }} electrónicamente por el Oficial de Cumplimiento.
         } @else {
           {{ f()?.consecutivo }}
         }

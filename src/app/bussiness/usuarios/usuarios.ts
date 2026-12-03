@@ -10,8 +10,9 @@ import {
 import { mensajeApi } from '../../core/api.types';
 import { AuthService, Rol } from '../../core/auth.service';
 import { Usuario, UsuarioEntrada, UsuariosService } from '../../shared/services/usuarios';
+import { switchMap, of } from 'rxjs';
 
-type Campo = 'nombre' | 'usuario' | 'correo' | 'rol' | 'password' | 'confirmar';
+type Campo = 'nombre' | 'usuario' | 'correo' | 'cargo' | 'rol' | 'password' | 'confirmar';
 
 /** Rechaza textos que solo tienen espacios. */
 function noVacio(control: AbstractControl): ValidationErrors | null {
@@ -82,11 +83,18 @@ export class Usuarios implements OnInit {
   intento = signal(false);
   mostrarClave = signal(false);
 
+  // ---- Firma del usuario (se usa cuando aprueba formatos)
+  firmaVista = signal<string | null>(null); // lo que se muestra: la actual o la recién elegida
+  private firmaNueva: string | null = null; // imagen elegida, pendiente de guardar
+  private quitarFirmaPendiente = false;
+  errorFirma = signal('');
+
   readonly form = this.fb.nonNullable.group(
     {
       nombre: ['', [Validators.required, noVacio, Validators.maxLength(150)]],
       usuario: ['', [Validators.required, Validators.pattern(/^[A-Za-z0-9._-]{3,50}$/)]],
       correo: ['', [Validators.email, Validators.maxLength(150)]],
+      cargo: ['', [Validators.maxLength(150)]],
       rol: this.fb.nonNullable.control<Rol>('Gestor', [Validators.required]),
       password: [''],
       confirmar: [''],
@@ -147,6 +155,20 @@ export class Usuarios implements OnInit {
     this.intento.set(false);
     this.errorForm.set('');
     this.mostrarClave.set(false);
+    this.firmaVista.set(null);
+    this.firmaNueva = null;
+    this.quitarFirmaPendiente = false;
+    this.errorFirma.set('');
+    if (u?.tiene_firma) {
+      this.api.obtenerFirma(u.id_usuario).subscribe({
+        next: (r) => {
+          if (this.seleccionado()?.id_usuario === u.id_usuario && !this.firmaNueva) {
+            this.firmaVista.set(r.data.imagen);
+          }
+        },
+        error: () => undefined,
+      });
+    }
 
     // Al crear la contraseña es obligatoria; al editar solo si se quiere cambiar
     const reglasClave = [Validators.minLength(8), Validators.maxLength(72)];
@@ -156,6 +178,7 @@ export class Usuarios implements OnInit {
       nombre: u?.nombre ?? '',
       usuario: u?.usuario ?? '',
       correo: u?.correo ?? '',
+      cargo: u?.cargo ?? '',
       rol: u?.rol ?? 'Gestor',
       password: '',
       confirmar: '',
@@ -228,6 +251,7 @@ export class Usuarios implements OnInit {
       nombre: v.nombre.trim(),
       usuario: v.usuario.trim(),
       correo: v.correo.trim() || null,
+      cargo: v.cargo.trim() || null,
     };
 
     this.guardando.set(true);
@@ -247,7 +271,24 @@ export class Usuarios implements OnInit {
       peticion = this.api.crear({ ...base, password: v.password, rol: v.rol });
     }
 
-    peticion.subscribe({
+    // Después de guardar el usuario se guarda (o quita) su firma
+    const conFirma = peticion.pipe(
+      switchMap((r) => {
+        if (this.firmaNueva) {
+          return this.api.guardarFirma(r.data.id_usuario, this.firmaNueva).pipe(
+            switchMap(() => of({ ...r, data: { ...r.data, tiene_firma: 1 } })),
+          );
+        }
+        if (this.quitarFirmaPendiente && actual?.tiene_firma) {
+          return this.api.quitarFirma(r.data.id_usuario).pipe(
+            switchMap(() => of({ ...r, data: { ...r.data, tiene_firma: 0 } })),
+          );
+        }
+        return of(r);
+      }),
+    );
+
+    conFirma.subscribe({
       next: (r) => {
         this.usuarios.update((lista) =>
           (actual
@@ -284,6 +325,72 @@ export class Usuarios implements OnInit {
         this.guardando.set(false);
       },
     });
+  }
+
+  // ------------------------------------------------------------------- firma
+
+  /** Lee la imagen elegida, la reduce, vuelve transparente el fondo blanco y la deja lista como PNG. */
+  elegirFirma(evento: Event): void {
+    const entrada = evento.target as HTMLInputElement;
+    const archivo = entrada.files?.[0];
+    entrada.value = '';
+    this.errorFirma.set('');
+    if (!archivo) {
+      return;
+    }
+    if (!/^image\/(png|jpeg|webp)$/.test(archivo.type)) {
+      this.errorFirma.set('Usa una imagen PNG o JPG.');
+      return;
+    }
+    if (archivo.size > 8_000_000) {
+      this.errorFirma.set('La imagen es muy pesada (máximo 8 MB).');
+      return;
+    }
+
+    const url = URL.createObjectURL(archivo);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const escala = Math.min(1, 600 / img.width, 220 / img.height);
+      const ancho = Math.max(1, Math.round(img.width * escala));
+      const alto = Math.max(1, Math.round(img.height * escala));
+      if (ancho < 40 || alto < 20) {
+        this.errorFirma.set('La imagen es demasiado pequeña.');
+        return;
+      }
+      const lienzo = document.createElement('canvas');
+      lienzo.width = ancho;
+      lienzo.height = alto;
+      const ctx = lienzo.getContext('2d');
+      if (!ctx) {
+        this.errorFirma.set('No fue posible procesar la imagen.');
+        return;
+      }
+      ctx.drawImage(img, 0, 0, ancho, alto);
+      const datos = ctx.getImageData(0, 0, ancho, alto);
+      const px = datos.data;
+      for (let i = 0; i < px.length; i += 4) {
+        // El papel blanco pasa a transparente; el trazo se conserva
+        const luz = (px[i] + px[i + 1] + px[i + 2]) / 3;
+        const opacidad = luz >= 235 ? 0 : luz <= 180 ? 255 : ((235 - luz) / 55) * 255;
+        px[i + 3] = Math.round((px[i + 3] * opacidad) / 255);
+      }
+      ctx.putImageData(datos, 0, 0);
+      this.firmaNueva = lienzo.toDataURL('image/png');
+      this.quitarFirmaPendiente = false;
+      this.firmaVista.set(this.firmaNueva);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      this.errorFirma.set('No se pudo leer la imagen.');
+    };
+    img.src = url;
+  }
+
+  quitarFirmaElegida(): void {
+    this.firmaNueva = null;
+    this.quitarFirmaPendiente = true;
+    this.firmaVista.set(null);
   }
 
   // --------------------------------------------------------- activar / desactivar
